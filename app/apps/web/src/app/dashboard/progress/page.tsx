@@ -1,17 +1,33 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { getProgressSummary, type ProgressSummary } from "@/lib/api";
+import { Button } from "@/components/ui/button";
+import { useToast } from "@/hooks/use-toast";
 
 export default function ProgressPage() {
+  const { toast } = useToast();
   const [progress, setProgress] = useState<ProgressSummary | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
+
+  async function loadProgress() {
+    setLoading(true);
+    setError(false);
+    try {
+      const data = await getProgressSummary();
+      setProgress(data);
+    } catch {
+      setError(true);
+      toast({ title: "Failed to load progress data", variant: "destructive" });
+    } finally {
+      setLoading(false);
+    }
+  }
 
   useEffect(() => {
-    getProgressSummary()
-      .then(setProgress)
-      .catch(() => {})
-      .finally(() => setLoading(false));
+    loadProgress();
   }, []);
 
   return (
@@ -106,14 +122,31 @@ export default function ProgressPage() {
             </div>
           )}
         </>
+      ) : error ? (
+        <div className="rounded-xl border bg-card p-12 text-center">
+          <div className="text-4xl mb-4">⚠️</div>
+          <h3 className="text-lg font-semibold mb-2">Failed to load progress</h3>
+          <p className="text-muted-foreground mb-4">
+            Something went wrong while loading your progress data.
+          </p>
+          <Button onClick={loadProgress}>Try Again</Button>
+        </div>
       ) : (
         <div className="rounded-xl border bg-card p-12 text-center">
           <div className="text-4xl mb-4">📈</div>
           <h3 className="text-lg font-semibold mb-2">No progress data yet</h3>
-          <p className="text-muted-foreground">
+          <p className="text-muted-foreground mb-4">
             Complete practice problems and learning sessions to see your
             progress analytics here.
           </p>
+          <div className="flex justify-center gap-3">
+            <Link href="/dashboard/chat">
+              <Button>💬 Start Learning</Button>
+            </Link>
+            <Link href="/dashboard/practice">
+              <Button variant="outline">🎯 Practice</Button>
+            </Link>
+          </div>
         </div>
       )}
     </div>

@@ -18,7 +18,7 @@ Analytics endpoints provide dashboards with:
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select, func, case
@@ -32,7 +32,7 @@ from app.models.models import (
     ProgressRecord,
     User,
 )
-from app.schemas.schemas import ProgressResponse, ProgressSummary
+from app.schemas.schemas import ProgressResponse, ProgressSummary, ReviewSubmission
 
 router = APIRouter()
 
@@ -78,7 +78,7 @@ async def list_progress(
 
     result = await db.execute(query)
     records = result.scalars().all()
-    return [ProgressResponse.model_validate(r) for r in records]
+    return [_to_response(r) for r in records]
 
 
 @router.get(
@@ -212,7 +212,116 @@ async def get_due_for_review(
         .limit(limit)
     )
     records = result.scalars().all()
-    return [ProgressResponse.model_validate(r) for r in records]
+    return [_to_response(r) for r in records]
+
+
+def _sm2_update(record: ProgressRecord, quality: int) -> None:
+    """
+    Apply the SM-2 spaced-repetition algorithm to update a progress record.
+
+    Quality scale:
+        0 - Complete blackout
+        1 - Incorrect; upon seeing, remembered (Again)
+        2 - Incorrect; the correct answer seemed easy to recall
+        3 - Correct answer recalled with serious difficulty (Hard)
+        4 - Correct answer after hesitation (Good)
+        5 - Perfect response (Easy)
+    """
+    quality = max(0, min(5, quality))
+
+    # Update ease factor (EF)
+    ef = record.ease_factor + (0.1 - (5 - quality) * (0.08 + (5 - quality) * 0.02))
+    record.ease_factor = max(1.3, ef)
+
+    if quality < 3:
+        # Failed — reset interval to 1 day
+        record.review_interval_days = 1
+    else:
+        if record.review_interval_days <= 1:
+            record.review_interval_days = 1
+        elif record.review_interval_days == 1:
+            record.review_interval_days = 6
+        else:
+            record.review_interval_days = round(record.review_interval_days * record.ease_factor)
+
+    record.next_review_at = datetime.now(timezone.utc) + timedelta(days=record.review_interval_days)
+
+    # Update mastery level heuristic based on confidence + interval
+    record.practice_count += 1
+    if quality >= 4:
+        record.confidence_score = min(1.0, record.confidence_score + 0.1)
+    elif quality >= 3:
+        record.confidence_score = min(1.0, record.confidence_score + 0.03)
+    else:
+        record.confidence_score = max(0.0, record.confidence_score - 0.15)
+        record.error_count += 1
+
+    # Derive mastery level from confidence
+    c = record.confidence_score
+    if c >= 0.9:
+        record.mastery_level = MasteryLevel.MASTERED
+    elif c >= 0.7:
+        record.mastery_level = MasteryLevel.PROFICIENT
+    elif c >= 0.4:
+        record.mastery_level = MasteryLevel.DEVELOPING
+    elif c > 0:
+        record.mastery_level = MasteryLevel.BEGINNER
+    else:
+        record.mastery_level = MasteryLevel.NOT_STARTED
+
+
+def _to_response(record: ProgressRecord) -> ProgressResponse:
+    """Convert a ProgressRecord ORM model to the API response schema."""
+    return ProgressResponse(
+        id=record.id,
+        subject=record.subject,
+        concept=record.concept,
+        mastery_level=record.mastery_level.value if hasattr(record.mastery_level, 'value') else str(record.mastery_level),
+        confidence_score=record.confidence_score,
+        practice_count=record.practice_count,
+        error_count=record.error_count,
+        ease_factor=record.ease_factor,
+        review_interval_days=record.review_interval_days,
+        next_review_at=record.next_review_at,
+        total_attempts=record.practice_count,
+        correct_attempts=max(0, record.practice_count - record.error_count),
+        updated_at=record.updated_at if hasattr(record, 'updated_at') else None,
+    )
+
+
+@router.post(
+    "/review",
+    response_model=ProgressResponse,
+    summary="Submit a spaced-repetition review rating",
+)
+async def submit_review(
+    body: ReviewSubmission,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ProgressResponse:
+    """
+    Submit a review quality rating for a concept using the SM-2 algorithm.
+
+    The quality parameter controls the next review interval:
+    - 1 (Again): Reset interval to 1 day
+    - 3 (Hard): Short interval increase
+    - 4 (Good): Normal interval increase
+    - 5 (Easy): Longer interval increase
+    """
+    result = await db.execute(
+        select(ProgressRecord).where(
+            ProgressRecord.id == body.record_id,
+            ProgressRecord.user_id == current_user.id,
+        )
+    )
+    record = result.scalar_one_or_none()
+    if not record:
+        raise HTTPException(status_code=404, detail="Progress record not found")
+
+    _sm2_update(record, body.quality)
+    await db.commit()
+    await db.refresh(record)
+    return _to_response(record)
 
 
 @router.get(
@@ -240,4 +349,4 @@ async def get_concept_progress(
             status_code=404,
             detail=f"No progress record for {subject}/{concept}",
         )
-    return ProgressResponse.model_validate(record)
+    return _to_response(record)

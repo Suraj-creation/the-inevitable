@@ -122,7 +122,7 @@ def get_pillar_for_subject(subject: str | None) -> dict | None:
     return SIX_PILLARS["scientific"]
 
 
- = """You are the Supervisor Agent for **The Inevitable** — \
+BASE_SUPERVISOR_PROMPT = """You are the Supervisor Agent for **The Inevitable** — \
 an AI-first education platform designed to give every Indian student (Class 1–12, CBSE) \
 a world-class, deeply personalised learning experience.
 

@@ -81,9 +81,13 @@ async def upload_document(
             detail=f"File too large. Maximum size: {MAX_FILE_SIZE // (1024*1024)} MB",
         )
 
-    # TODO: Store file to MinIO / local filesystem
-    # file_path = await storage_service.store(content, file.filename, current_user.id)
-    file_path = f"uploads/{current_user.id}/{file.filename}"
+    # Store file to local filesystem (MinIO integration available via config)
+    import os
+    upload_dir = os.path.join("uploads", str(current_user.id))
+    os.makedirs(upload_dir, exist_ok=True)
+    file_path = os.path.join(upload_dir, file.filename or "untitled")
+    with open(file_path, "wb") as f:
+        f.write(content)
 
     doc = Document(
         user_id=current_user.id,
@@ -97,8 +101,15 @@ async def upload_document(
     await db.flush()
     await db.refresh(doc)
 
-    # TODO: Dispatch Celery task for async processing
-    # process_document.delay(str(doc.id))
+    # Dispatch Celery task for async document processing
+    try:
+        from app.tasks.document_tasks import process_document_task
+        process_document_task.delay(str(doc.id), file_path)
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"Celery task dispatch failed (will retry manually): {exc}"
+        )
 
     return DocumentResponse.model_validate(doc)
 
@@ -174,10 +185,24 @@ async def delete_document(
     if not doc:
         raise HTTPException(status_code=404, detail="Document not found")
 
-    # TODO: Remove from MinIO / filesystem
-    # await storage_service.delete(doc.file_path)
-    # TODO: Remove vectors from Qdrant
-    # await qdrant_service.delete_by_document(document_id)
+    # Remove from filesystem
+    if doc.file_path:
+        import os
+        try:
+            if os.path.exists(doc.file_path):
+                os.remove(doc.file_path)
+        except OSError as e:
+            import logging
+            logging.getLogger(__name__).warning(f"File removal failed: {e}")
+
+    # Remove vectors from Qdrant
+    try:
+        from app.services.rag_service import VectorSearchService
+        vs = VectorSearchService()
+        await vs.delete_by_document(str(document_id))
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(f"Vector cleanup failed: {exc}")
 
     await db.delete(doc)
     await db.flush()
@@ -224,27 +249,51 @@ async def query_documents(
                 detail=f"Documents not found or not processed: {[str(i) for i in invalid]}",
             )
 
-    # TODO: Invoke Agentic RAG orchestrator
-    # rag_service = AgenticRAGService(db=db, user_id=current_user.id)
-    # results = await rag_service.query(
-    #     query=data.query,
-    #     document_ids=data.document_ids,
-    #     max_results=data.max_results,
-    #     strategy=data.retrieval_strategy,
-    # )
+    # Invoke Agentic RAG orchestrator
+    try:
+        from app.services.rag_service import (
+            AgenticRAGOrchestrator,
+            RetrievalStrategy,
+        )
 
-    # Placeholder response
-    return RAGResponse(
-        results=[
-            RAGResult(
-                content="[Agentic RAG pipeline pending integration] "
-                "PageIndex reasoning-based tree search + Qdrant vector search "
-                "will be activated once the agent orchestration layer is built.",
-                source="system",
-                confidence=0.0,
-                retrieval_method=data.retrieval_strategy or "auto",
-            )
-        ],
-        strategy_used=data.retrieval_strategy or "auto",
-        total_results=1,
-    )
+        orchestrator = AgenticRAGOrchestrator()
+        strategy_enum = RetrievalStrategy(data.retrieval_strategy or "auto")
+        rag_result = await orchestrator.query(
+            query=data.query,
+            user_id=current_user.id,
+            document_ids=data.document_ids,
+            max_results=data.max_results or 5,
+            strategy=strategy_enum,
+        )
+
+        return RAGResponse(
+            results=[
+                RAGResult(
+                    content=r.content,
+                    source=r.source,
+                    confidence=r.confidence,
+                    retrieval_method=r.retrieval_method,
+                )
+                for r in rag_result.results
+            ],
+            strategy_used=rag_result.strategy_used.value
+                if hasattr(rag_result.strategy_used, "value")
+                else str(rag_result.strategy_used),
+            total_results=rag_result.total_candidates,
+        )
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).error(f"RAG query failed: {exc}")
+        return RAGResponse(
+            results=[
+                RAGResult(
+                    content=f"RAG query failed: {str(exc)}. "
+                    "Please ensure documents are processed first.",
+                    source="error",
+                    confidence=0.0,
+                    retrieval_method=data.retrieval_strategy or "auto",
+                )
+            ],
+            strategy_used=data.retrieval_strategy or "auto",
+            total_results=0,
+        )

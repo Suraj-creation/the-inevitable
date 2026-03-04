@@ -45,17 +45,43 @@ async def create_note(
     content = data.content or ""
 
     if data.auto_generate and data.session_id:
-        # TODO: Invoke Auto Note Builder Agent
-        # note_agent = AutoNoteBuilderAgent(db=db)
-        # content = await note_agent.generate(
-        #     session_id=data.session_id,
-        #     note_type=data.note_type,
-        #     user_id=current_user.id,
-        # )
-        content = (
-            f"[Auto Note Builder Agent] Note generation pending. "
-            f"Will generate {data.note_type or 'detailed'} notes from session."
-        )
+        # ── Invoke Auto Note Builder Agent ──────────────────────
+        try:
+            from app.agents.sub_agents import AutoNoteBuilderAgent
+            from app.models.models import Message
+
+            # Load conversation history from the session
+            msg_result = await db.execute(
+                select(Message)
+                .where(Message.session_id == data.session_id)
+                .order_by(Message.created_at.asc())
+            )
+            messages = msg_result.scalars().all()
+            conversation_history = [
+                {"role": m.role, "content": m.content}
+                for m in messages
+                if m.role in ("user", "assistant")
+            ]
+
+            note_agent = AutoNoteBuilderAgent(db=db, user_id=current_user.id)
+            content = await note_agent.run({
+                "session_id": str(data.session_id),
+                "note_type": data.note_type or "detailed",
+                "subject": data.subject or "",
+                "conversation_history": conversation_history,
+                "message": f"Generate {data.note_type or 'detailed'} notes",
+            })
+            if not content or not content.strip():
+                raise ValueError("Agent returned empty content")
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning(
+                f"Auto note generation failed, using placeholder: {exc}"
+            )
+            content = (
+                f"[Auto Note Builder Agent] Note generation failed. "
+                f"Please try again or create notes manually."
+            )
 
     note = Note(
         user_id=current_user.id,

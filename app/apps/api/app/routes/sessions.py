@@ -62,10 +62,48 @@ async def create_session(
     await db.flush()
     await db.refresh(session)
 
-    # TODO: Initialize Supervisor Agent state for this session
-    # - Build initial system prompt via DSP engine
-    # - Load chapter context if chapter mode
-    # - Activate relevant sub-agents
+    # Initialize session context for the Supervisor Agent
+    try:
+        from app.models.models import Message
+
+        # Build initial system prompt with chapter context if available
+        system_content_parts = [
+            f"Learning session started. Mode: {data.mode}."
+        ]
+        if data.chapter_id:
+            from sqlalchemy.orm import selectinload
+            ch_result = await db.execute(
+                select(Chapter)
+                .where(Chapter.id == data.chapter_id)
+                .options(selectinload(Chapter.todo_items))
+            )
+            chapter_obj = ch_result.scalar_one_or_none()
+            if chapter_obj:
+                if chapter_obj.abstract_overview:
+                    system_content_parts.append(
+                        f"Chapter: {chapter_obj.title}\n"
+                        f"Overview: {chapter_obj.abstract_overview}"
+                    )
+                if chapter_obj.todo_items:
+                    todo_text = "\n".join(
+                        f"- {t.title}" for t in chapter_obj.todo_items[:10]
+                    )
+                    system_content_parts.append(
+                        f"Learning roadmap:\n{todo_text}"
+                    )
+
+        system_msg = Message(
+            session_id=session.id,
+            role="system",
+            content="\n\n".join(system_content_parts),
+        )
+        db.add(system_msg)
+        await db.flush()
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"Session init context failed (non-blocking): {exc}"
+        )
 
     return SessionResponse.model_validate(session)
 

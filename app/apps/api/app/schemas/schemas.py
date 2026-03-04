@@ -380,6 +380,13 @@ class PracticeSetResponse(BaseSchema):
 # ═══════════════════════════════════════════════════════════════
 
 
+class ReviewSubmission(BaseSchema):
+    """Request body for submitting a spaced-repetition review rating."""
+
+    record_id: uuid.UUID
+    quality: int  # SM-2 quality: 0-5 (1=Again, 3=Hard, 4=Good, 5=Easy)
+
+
 class ProgressResponse(BaseSchema):
     """Progress record response."""
 
@@ -390,7 +397,12 @@ class ProgressResponse(BaseSchema):
     confidence_score: float
     practice_count: int
     error_count: int
+    ease_factor: float = 2.5
+    review_interval_days: int = 1
     next_review_at: Optional[datetime] = None
+    total_attempts: int = 0  # alias for practice_count
+    correct_attempts: int = 0  # practice_count - error_count
+    updated_at: Optional[datetime] = None
 
 
 class ProgressSummary(BaseSchema):

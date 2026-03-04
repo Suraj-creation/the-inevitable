@@ -53,8 +53,29 @@ async def create_chapter(
     await db.flush()
     await db.refresh(chapter)
 
-    # TODO: Trigger To-Do List Agent to generate abstract + todo items asynchronously
-    # This will be connected to the Agent Orchestration Layer
+    # Trigger To-Do List Agent to generate abstract + todo items (fire-and-forget)
+    try:
+        import asyncio
+        from app.agents.sub_agents import TodoListAgent
+
+        async def _generate_roadmap():
+            try:
+                agent = TodoListAgent(db=db, user_id=current_user.id)
+                await agent.run({
+                    "chapter_id": str(chapter.id),
+                    "chapter_title": data.title,
+                    "message": data.title,
+                    "grade": getattr(current_user, "grade", 10),
+                })
+            except Exception as exc:
+                import logging
+                logging.getLogger(__name__).warning(
+                    f"TodoListAgent background task failed: {exc}"
+                )
+
+        asyncio.create_task(_generate_roadmap())
+    except Exception:
+        pass  # Non-critical — chapter still created
 
     return ChapterResponse.model_validate(chapter)
 

@@ -74,31 +74,65 @@ async def create_practice_set(
     - Difficulty progression (Bloom's taxonomy)
     - Historical error patterns for targeted remediation
     """
-    # TODO: Invoke Practice Mode Agent
-    # practice_agent = PracticeModeAgent(db=db, user_id=current_user.id)
-    # problems = await practice_agent.generate(
-    #     scope=data.scope,
-    #     session_id=data.session_id,
-    #     difficulty_level=data.difficulty_level,
-    #     num_problems=data.num_problems,
-    # )
+    # ── Invoke Practice Mode Agent ──────────────────────────────
+    try:
+        from app.agents.sub_agents import PracticeModeAgent
 
-    # Placeholder problems
-    placeholder_problems = [
-        {
-            "index": i,
-            "question": f"[Practice Agent] Problem {i+1} placeholder — "
-            f"the Practice Mode Agent will generate real problems "
-            f"once the agent orchestration layer is built.",
-            "type": "multiple_choice",
-            "options": ["A", "B", "C", "D"],
-            "correct_answer": "A",
-            "difficulty": data.difficulty or 3,
-            "bloom_level": "understand",
-            "concept": data.subject or "general",
-        }
-        for i in range(data.count or 5)
-    ]
+        practice_agent = PracticeModeAgent(db=db, user_id=current_user.id)
+        import json
+
+        raw_result = await practice_agent.run({
+            "subject": data.subject or "general",
+            "difficulty_level": data.difficulty or 3,
+            "session_id": str(data.session_id) if data.session_id else None,
+            "problem_count": data.count or 5,
+            "message": f"Generate practice problems for {data.subject or 'general review'}",
+        })
+
+        # Parse agent output (JSON array of problems)
+        try:
+            generated_problems = json.loads(raw_result)
+            if isinstance(generated_problems, dict) and "problems" in generated_problems:
+                generated_problems = generated_problems["problems"]
+        except (json.JSONDecodeError, TypeError):
+            generated_problems = None
+
+        if generated_problems and isinstance(generated_problems, list):
+            agent_problems = [
+                {
+                    "index": i,
+                    "question": p.get("question", f"Problem {i + 1}"),
+                    "type": p.get("type", "multiple_choice"),
+                    "options": p.get("options", []),
+                    "correct_answer": p.get("correct_answer", ""),
+                    "explanation": p.get("explanation", ""),
+                    "difficulty": p.get("difficulty", data.difficulty or 3),
+                    "bloom_level": p.get("bloom_level", "understand"),
+                    "concept": p.get("concept", data.subject or "general"),
+                }
+                for i, p in enumerate(generated_problems)
+            ]
+        else:
+            raise ValueError("Agent did not return valid problems")
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(f"Practice agent failed, using placeholders: {exc}")
+        # Fallback to placeholder problems
+        agent_problems = [
+            {
+                "index": i,
+                "question": f"[Practice Agent] Problem {i+1} — "
+                f"AI generation temporarily unavailable. "
+                f"Please try again shortly.",
+                "type": "multiple_choice",
+                "options": ["A", "B", "C", "D"],
+                "correct_answer": "A",
+                "difficulty": data.difficulty or 3,
+                "bloom_level": "understand",
+                "concept": data.subject or "general",
+            }
+            for i in range(data.count or 5)
+        ]
 
     practice_set = PracticeSet(
         user_id=current_user.id,
@@ -106,10 +140,10 @@ async def create_practice_set(
         session_id=data.session_id,
         subject=data.subject,
         difficulty_level=data.difficulty or 3,
-        total_problems=len(placeholder_problems),
+        total_problems=len(agent_problems),
         score=0.0,
     )
-    practice_set.problems = placeholder_problems
+    practice_set.problems = agent_problems
     db.add(practice_set)
     await db.flush()
     await db.refresh(practice_set)
@@ -224,12 +258,22 @@ async def submit_answer(
 
     await db.flush()
 
-    # TODO: Update ProgressRecord via progress service
-    # await progress_service.update_from_practice(
-    #     user_id=current_user.id,
-    #     concept=problem.get("concept"),
-    #     is_correct=is_correct,
-    # )
+    # ── Update ProgressRecord via SM-2 spaced repetition ──
+    try:
+        from app.services.progress_service import ProgressService
+
+        progress_svc = ProgressService(db=db)
+        await progress_svc.update_from_practice(
+            user_id=current_user.id,
+            subject=practice_set.subject or "general",
+            concept=problem.get("concept", "general"),
+            is_correct=is_correct,
+        )
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).warning(
+            f"Progress update failed (non-blocking): {exc}"
+        )
 
     return AnswerResult(
         is_correct=is_correct,

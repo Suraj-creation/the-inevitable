@@ -374,3 +374,296 @@ export async function uploadDocument(file: File): Promise<unknown> {
 
   return response.json();
 }
+
+export async function listDocuments(): Promise<Document[]> {
+  return apiFetch<Document[]>("/api/v1/documents");
+}
+
+export async function deleteDocument(docId: string): Promise<void> {
+  await apiFetch<void>(`/api/v1/documents/${docId}`, { method: "DELETE" });
+}
+
+// ─── Notes API ──────────────────────────────────────────────────
+
+export interface Note {
+  id: string;
+  title: string;
+  content: string;
+  note_type: string;
+  subject_id: string | null;
+  chapter_id: string | null;
+  session_id: string | null;
+  version: number;
+  metadata: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listNotes(chapterId?: string): Promise<Note[]> {
+  const params = chapterId ? `?chapter_id=${chapterId}` : "";
+  return apiFetch<Note[]>(`/api/v1/notes${params}`);
+}
+
+export async function getNote(noteId: string): Promise<Note> {
+  return apiFetch<Note>(`/api/v1/notes/${noteId}`);
+}
+
+export async function createNote(data: {
+  title: string;
+  content: string;
+  note_type: string;
+  chapter_id?: string;
+  session_id?: string;
+}): Promise<Note> {
+  return apiFetch<Note>("/api/v1/notes", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function updateNote(noteId: string, data: { title?: string; content?: string }): Promise<Note> {
+  return apiFetch<Note>(`/api/v1/notes/${noteId}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteNote(noteId: string): Promise<void> {
+  await apiFetch<void>(`/api/v1/notes/${noteId}`, { method: "DELETE" });
+}
+
+export async function autoGenerateNote(sessionId: string, noteType: string): Promise<Note> {
+  return apiFetch<Note>("/api/v1/notes/auto-generate", {
+    method: "POST",
+    body: JSON.stringify({ session_id: sessionId, note_type: noteType }),
+  });
+}
+
+// ─── Practice API ───────────────────────────────────────────────
+
+export interface PracticeProblem {
+  id: string;
+  question: string;
+  options: string[] | null;
+  answer: string;
+  explanation: string;
+  difficulty: string;
+  bloom_level: string;
+  concept: string;
+}
+
+export interface PracticeSet {
+  id: string;
+  title: string;
+  concept: string;
+  difficulty: string;
+  problems: PracticeProblem[];
+  score: number | null;
+  total_problems: number;
+  completed_at: string | null;
+  created_at: string;
+}
+
+export async function createPracticeSet(data: {
+  concept: string;
+  difficulty?: string;
+  num_problems?: number;
+  session_id?: string;
+  chapter_id?: string;
+}): Promise<PracticeSet> {
+  return apiFetch<PracticeSet>("/api/v1/practice", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function listPracticeSets(): Promise<PracticeSet[]> {
+  return apiFetch<PracticeSet[]>("/api/v1/practice");
+}
+
+export async function submitPracticeAnswer(
+  setId: string,
+  problemId: string,
+  answer: string,
+): Promise<{ correct: boolean; explanation: string; score: number }> {
+  return apiFetch(`/api/v1/practice/${setId}/submit`, {
+    method: "POST",
+    body: JSON.stringify({ problem_id: problemId, answer }),
+  });
+}
+
+// ─── Progress Extended API ──────────────────────────────────────
+
+export interface ProgressRecord {
+  id: string;
+  subject: string;
+  concept: string;
+  mastery_level: string;
+  confidence_score: number;
+  ease_factor: number;
+  review_interval_days: number;
+  next_review_at: string | null;
+  total_attempts: number;
+  correct_attempts: number;
+  updated_at: string;
+}
+
+export async function listProgressRecords(subject?: string): Promise<ProgressRecord[]> {
+  const params = subject ? `?subject=${subject}` : "";
+  return apiFetch<ProgressRecord[]>(`/api/v1/progress${params}`);
+}
+
+export async function getDueForReview(): Promise<ProgressRecord[]> {
+  return apiFetch<ProgressRecord[]>("/api/v1/progress/due");
+}
+
+export async function submitReview(recordId: string, quality: number): Promise<ProgressRecord> {
+  return apiFetch<ProgressRecord>("/api/v1/progress/review", {
+    method: "POST",
+    body: JSON.stringify({ record_id: recordId, quality }),
+  });
+}
+
+// ─── User Settings API ──────────────────────────────────────────
+
+export async function updateProfile(data: {
+  full_name?: string;
+  bio?: string;
+  grade?: number;
+  learning_style?: string;
+}): Promise<User> {
+  return apiFetch<User>("/api/v1/auth/me", {
+    method: "PATCH",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function setApiKey(apiKey: string): Promise<void> {
+  await apiFetch<void>("/api/v1/users/me/api-key", {
+    method: "PUT",
+    body: JSON.stringify({ api_key: apiKey }),
+  });
+}
+
+export async function deleteApiKey(): Promise<void> {
+  await apiFetch<void>("/api/v1/users/me/api-key", { method: "DELETE" });
+}
+
+export async function updatePreferences(preferences: Record<string, unknown>): Promise<void> {
+  await apiFetch<void>("/api/v1/users/me/preferences", {
+    method: "PUT",
+    body: JSON.stringify(preferences),
+  });
+}
+
+// ─── Sessions Extended API ──────────────────────────────────────
+
+export async function getSession(sessionId: string): Promise<Session> {
+  return apiFetch<Session>(`/api/v1/sessions/${sessionId}`);
+}
+
+export async function deleteSession(sessionId: string): Promise<void> {
+  await apiFetch<void>(`/api/v1/sessions/${sessionId}`, { method: "DELETE" });
+}
+
+// ─── Chapter Extended API ───────────────────────────────────────
+
+export interface ChapterDetail extends Chapter {
+  todo_items: TodoItem[];
+}
+
+export async function getChapter(chapterId: string): Promise<ChapterDetail> {
+  return apiFetch<ChapterDetail>(`/api/v1/chapters/${chapterId}`);
+}
+
+export async function deleteChapter(chapterId: string): Promise<void> {
+  await apiFetch<void>(`/api/v1/chapters/${chapterId}`, { method: "DELETE" });
+}
+
+// ─── Educator API ───────────────────────────────────────────────
+
+export interface LessonPlan {
+  lesson_plan: string;
+  metadata: Record<string, unknown>;
+}
+
+export async function generateLessonPlan(data: {
+  topic: string;
+  grade: number;
+  subject: string;
+  duration_minutes?: number;
+  objectives?: string[];
+}): Promise<LessonPlan> {
+  return apiFetch<LessonPlan>("/api/v1/educator/lesson-plan", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function curateContent(data: {
+  topic: string;
+  grade: number;
+  subject: string;
+  content_type?: string;
+}): Promise<{ curated_content: string }> {
+  return apiFetch("/api/v1/educator/curate", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function generateAssessment(data: {
+  topic: string;
+  grade: number;
+  subject: string;
+  assessment_type?: string;
+  num_questions?: number;
+}): Promise<{ assessment: string }> {
+  return apiFetch("/api/v1/educator/assessment", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function gradeSubmission(data: {
+  question: string;
+  student_answer: string;
+  rubric?: string;
+  max_score?: number;
+}): Promise<{ grade_result: string }> {
+  return apiFetch("/api/v1/educator/grade", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function getStudentAnalytics(studentId: string): Promise<Record<string, unknown>> {
+  return apiFetch(`/api/v1/educator/analytics/${studentId}`);
+}
+
+export async function getEducatorDashboard(): Promise<Record<string, unknown>> {
+  return apiFetch("/api/v1/educator/dashboard");
+}
+
+// ─── Search API ─────────────────────────────────────────────────
+
+export async function searchContent(query: string, types?: string[]): Promise<{
+  results: Array<{ type: string; id: string; title: string; snippet: string; score: number }>;
+}> {
+  const params = new URLSearchParams({ q: query });
+  if (types?.length) params.append("types", types.join(","));
+  return apiFetch(`/api/v1/search?${params.toString()}`);
+}
+
+// ─── Document Types ─────────────────────────────────────────────
+
+export interface Document {
+  id: string;
+  filename: string;
+  content_type: string;
+  size_bytes: number;
+  status: string;
+  subject_id: string | null;
+  chapter_id: string | null;
+  created_at: string;
+}
