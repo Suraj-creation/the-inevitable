@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/readme/project-mark.svg" alt="The Inevitable · Learning Research Prototype project mark" width="112">
+  <img src="docs/readme/project-art.webp" alt="Brass study orrery connecting explanation, practice, and research" width="220">
 </p>
 
 <h1 align="center">The Inevitable · Learning Research Prototype</h1>
